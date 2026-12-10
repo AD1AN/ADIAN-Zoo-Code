@@ -520,7 +520,7 @@ describe("openClineInNewTab", () => {
 		},
 	)
 
-	it("creates a webview panel with title 'Zoo Code'", async () => {
+	it("creates a webview panel with title 'ADIAN Zoo Code'", async () => {
 		const webviewFocusTracker = new WebviewFocusTracker()
 		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker })
 		expect(ClineProvider).toHaveBeenCalledWith(
@@ -534,7 +534,7 @@ describe("openClineInNewTab", () => {
 
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledWith(
 			"zoo-code.TabPanelProvider",
-			"Zoo Code",
+			"ADIAN Zoo Code",
 			expect.any(Number),
 			expect.objectContaining({
 				enableScripts: true,

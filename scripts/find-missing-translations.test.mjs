@@ -108,7 +108,7 @@ describe("find-missing-translations options", () => {
 })
 
 describe("find-missing-translations package.nls", () => {
-	const base = { "extension.displayName": "Zoo Code", "command.newTask": "New Task" }
+	const base = { "extension.displayName": "ADIAN Zoo Code", "command.newTask": "New Task" }
 
 	it("accepts a locale file that has every base key", () => {
 		const { status, output } = run(
@@ -120,7 +120,7 @@ describe("find-missing-translations package.nls", () => {
 
 	it("reports a key missing from a locale file", () => {
 		const { status, output } = run(
-			{ "src/package.nls.json": base, "src/package.nls.ru.json": { "extension.displayName": "Zoo Code" } },
+			{ "src/package.nls.json": base, "src/package.nls.ru.json": { "extension.displayName": "ADIAN Zoo Code" } },
 			["--area=package-nls"],
 		)
 		assert.equal(status, 1, output)

@@ -1321,7 +1321,7 @@ describe("ClineProvider", () => {
 		})
 
 		expect(mockWebviewView.webview.html).toContain("<!DOCTYPE html>")
-		expect(mockWebviewView.webview.html).toContain("<title>Zoo Code</title>")
+		expect(mockWebviewView.webview.html).toContain("<title>ADIAN Zoo Code</title>")
 	})
 
 	describe("logWebviewHiddenDiagnostics", () => {
@@ -1431,7 +1431,7 @@ describe("ClineProvider", () => {
 
 			// Reassigning webview.html with a fresh nonce is what forces the reload.
 			expect(mockWebviewView.webview.html).not.toBe(htmlAfterResolve)
-			expect(mockWebviewView.webview.html).toContain("<title>Zoo Code</title>")
+			expect(mockWebviewView.webview.html).toContain("<title>ADIAN Zoo Code</title>")
 		})
 
 		test.each([
@@ -2387,7 +2387,7 @@ describe("ClineProvider", () => {
 
 			expect(generateHtml).toHaveBeenCalledTimes(1)
 			expect(replacementView.webview.html).not.toBe(htmlAfterResolve)
-			expect(replacementView.webview.html).toContain("<title>Zoo Code</title>")
+			expect(replacementView.webview.html).toContain("<title>ADIAN Zoo Code</title>")
 		})
 
 		test("does not reload while the view is hidden even when the heartbeat is stale", async () => {
@@ -3246,7 +3246,7 @@ describe("ClineProvider", () => {
 				await vi.advanceTimersByTimeAsync(120_000)
 
 				expect(mockWebviewPanel.webview.html).not.toBe(htmlAfterResolve)
-				expect(mockWebviewPanel.webview.html).toContain("<title>Zoo Code</title>")
+				expect(mockWebviewPanel.webview.html).toContain("<title>ADIAN Zoo Code</title>")
 			})
 
 			test("does not reload a hidden tab even when the heartbeat is stale", async () => {

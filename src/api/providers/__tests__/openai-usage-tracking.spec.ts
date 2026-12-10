@@ -428,4 +428,49 @@ describe("OpenAiHandler with usage tracking fix", () => {
 			])
 		},
 	)
+
+	// OpenAI-compatible gateways such as PolzaAi append a billed cost to the final usage
+	// object. It must reach the usage chunk so Task.ts prefers it over local price math.
+	describe.each([true, false])("gateway-reported cost with streaming=%s", (openAiStreamingEnabled) => {
+		const usageChunksFor = async (usage: Record<string, unknown>) => {
+			const costHandler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled })
+			mockCreate.mockResolvedValueOnce(
+				openAiStreamingEnabled
+					? asyncStreamFrom([{ choices: [{ delta: { content: "Response" }, index: 0 }], usage }])
+					: { choices: [{ message: { content: "Response" } }], usage },
+			)
+
+			const chunks = await collectStream(costHandler.createMessage("system prompt", []))
+			return chunks.filter((chunk) => chunk.type === "usage")
+		}
+
+		it("emits the cost the gateway reported", async () => {
+			const usageChunks = await usageChunksFor({
+				prompt_tokens: 13,
+				completion_tokens: 247,
+				cost: 0.00861557,
+			})
+
+			expect(usageChunks).toEqual([{ type: "usage", inputTokens: 13, outputTokens: 247, totalCost: 0.00861557 }])
+		})
+
+		it("keeps an explicit zero cost instead of dropping the field", async () => {
+			const usageChunks = await usageChunksFor({ prompt_tokens: 1, completion_tokens: 2, cost: 0 })
+
+			expect(usageChunks).toEqual([{ type: "usage", inputTokens: 1, outputTokens: 2, totalCost: 0 }])
+		})
+
+		it.each([
+			["a negative number", -0.01],
+			["a numeric string", "0.5"],
+			["NaN", Number.NaN],
+			["Infinity", Number.POSITIVE_INFINITY],
+			["null", null],
+			["an object", { amount: 0.5 }],
+		])("omits the cost when the gateway reports %s", async (_name, cost) => {
+			const usageChunks = await usageChunksFor({ prompt_tokens: 1, completion_tokens: 2, cost })
+
+			expect(usageChunks).toEqual([{ type: "usage", inputTokens: 1, outputTokens: 2 }])
+		})
+	})
 })

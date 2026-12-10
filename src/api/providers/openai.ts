@@ -65,9 +65,23 @@ type OpenAiUsage =
 			cache_creation_input_tokens?: number
 			cache_read_input_tokens?: unknown
 			prompt_tokens_details?: { cached_tokens?: unknown } | null
+			// Some OpenAI-compatible gateways (OpenRouter, Vercel AI Gateway, Zoo Gateway,
+			// PolzaAi) append a billed cost to the final usage object. The shape is
+			// untyped upstream, so narrow it with resolveReportedCost before use.
+			cost?: unknown
 	  }
 	| null
 	| undefined
+
+/**
+ * Read a gateway-reported cost from an OpenAI-compatible usage object.
+ *
+ * Returns undefined unless the value is a finite, non-negative number, so that
+ * callers can fall back to local price math when a gateway does not report cost.
+ */
+function resolveReportedCost(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
+}
 
 // TODO: Rename this to OpenAICompatibleHandler. Also, I think the
 // `OpenAINativeHandler` can subclass from this, since it's obviously
@@ -485,12 +499,18 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				? reportedCacheReadTokens || undefined
 				: undefined
 
+		const reportedCost = resolveReportedCost(usage?.cost)
+
 		return {
 			type: "usage",
 			inputTokens,
 			outputTokens: usage?.completion_tokens || 0,
 			cacheWriteTokens: usage?.cache_creation_input_tokens || undefined,
 			cacheReadTokens,
+			// Emit the gateway-reported cost when present. It is spread conditionally rather
+			// than defaulted to 0: Task.ts uses `totalCost ?? calculateApiCostOpenAI(...)`,
+			// so an explicit 0 would suppress the local custom-model pricing fallback.
+			...(reportedCost !== undefined ? { totalCost: reportedCost } : {}),
 		}
 	}
 

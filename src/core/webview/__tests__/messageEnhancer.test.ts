@@ -1,18 +1,24 @@
 import { ProviderSettings, ClineMessage } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
+import type { CompletePromptOptions } from "../../../api"
 import { MessageEnhancer } from "../messageEnhancer"
-import * as singleCompletionHandlerModule from "../../../utils/single-completion-handler"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
+// A hoisted mock keeps the module factory and the assertion target the same function.
+const mockSingleCompletionHandler = vi.hoisted(() =>
+	vi.fn<(config: ProviderSettings, prompt: string, options?: CompletePromptOptions) => Promise<string>>(),
+)
+
 // Mock dependencies
-vi.mock("../../../utils/single-completion-handler")
+vi.mock("../../../utils/single-completion-handler", () => ({
+	singleCompletionHandler: mockSingleCompletionHandler,
+}))
 vi.mock("@roo-code/telemetry")
 
 describe("MessageEnhancer", () => {
 	let mockProviderSettingsManager: ProviderSettingsManager
-	let mockSingleCompletionHandler: ReturnType<typeof vi.fn<(config: any, prompt: string) => Promise<string>>>
 
 	const mockApiConfiguration: ProviderSettings = {
 		apiProvider: providerIdentifiers.openai,
@@ -40,10 +46,7 @@ describe("MessageEnhancer", () => {
 		} as any
 
 		// Mock single completion handler
-		mockSingleCompletionHandler = vi
-			.fn<(config: any, prompt: string) => Promise<string>>()
-			.mockResolvedValue("Enhanced prompt text")
-		vi.mocked(singleCompletionHandlerModule).singleCompletionHandler = mockSingleCompletionHandler
+		mockSingleCompletionHandler.mockResolvedValue("Enhanced prompt text")
 
 		// Mock TelemetryService
 		vi.mocked(TelemetryService).hasInstance = vi.fn().mockReturnValue(true)
@@ -273,6 +276,48 @@ describe("MessageEnhancer", () => {
 				expect.any(String),
 				undefined,
 			)
+		})
+
+		it("passes the usage callback to the completion", async () => {
+			const onUsage = vi.fn()
+			const usage = { inputTokens: 20, outputTokens: 40, totalCost: 0.002 }
+
+			mockSingleCompletionHandler.mockImplementation(async (_config, _prompt, options) => {
+				options?.onUsage?.(usage)
+				return "Enhanced prompt text"
+			})
+
+			const result = await MessageEnhancer.enhanceMessage({
+				text: "Test",
+				apiConfiguration: mockApiConfiguration,
+				listApiConfigMeta: mockListApiConfigMeta,
+				providerSettingsManager: mockProviderSettingsManager,
+				taskId: "task-123",
+				onUsage,
+			})
+
+			expect(result.success).toBe(true)
+			expect(mockSingleCompletionHandler).toHaveBeenCalledWith(mockApiConfiguration, expect.any(String), {
+				taskId: "task-123",
+				onUsage,
+			})
+			expect(onUsage).toHaveBeenCalledWith(usage)
+		})
+
+		it("still reports usage when no task id is provided", async () => {
+			const onUsage = vi.fn()
+
+			await MessageEnhancer.enhanceMessage({
+				text: "Test",
+				apiConfiguration: mockApiConfiguration,
+				listApiConfigMeta: mockListApiConfigMeta,
+				providerSettingsManager: mockProviderSettingsManager,
+				onUsage,
+			})
+
+			expect(mockSingleCompletionHandler).toHaveBeenCalledWith(mockApiConfiguration, expect.any(String), {
+				onUsage,
+			})
 		})
 
 		it("should handle empty task history gracefully", async () => {

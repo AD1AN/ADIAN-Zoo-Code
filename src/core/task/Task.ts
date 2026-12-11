@@ -27,6 +27,7 @@ import {
 	type ToolName,
 	type ContextCondense,
 	type ContextTruncation,
+	type AuxiliaryRequestCost,
 	type ClineMessage,
 	type ClineSay,
 	type ClineAsk,
@@ -473,6 +474,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// LLM Messages & Chat Messages
 	apiConversationHistory: ApiMessage[] = []
 	clineMessages: ClineMessage[] = []
+
+	// Costs of auxiliary requests made for this task (title generation, prompt
+	// enhancement). They are appended as silent `api_req_aux_cost` messages, but
+	// only once no request is streaming: appending a complete message mid-stream
+	// would split the streamed assistant row, because a partial `say` updates
+	// `clineMessages.at(-1)`.
+	private pendingAuxiliaryCosts: AuxiliaryRequestCost[] = []
+	private isFlushingAuxiliaryCosts = false
 
 	// Ask
 	private askResponse?: ClineAskResponse
@@ -3574,6 +3583,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const tokenUsage = this.getTokenUsage()
 		this.debouncedEmitTokenUsage(tokenUsage, this.toolUsage)
 		this.debouncedEmitTokenUsage.flush()
+
+		// Persist any auxiliary costs that were buffered behind a stream. They are
+		// already part of `tokenUsage` above; flushing makes them durable so a
+		// history rebuild keeps contributing them.
+		if (this.pendingAuxiliaryCosts.length > 0 && !this.isStreaming) {
+			void this.flushAuxiliaryCosts().catch((error) => {
+				console.error("[Task#emitFinalTokenUsageUpdate] flushAuxiliaryCosts failed:", error)
+			})
+		}
 	}
 
 	markInitialized(): void {
@@ -3594,6 +3612,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	markStreamEnded(): void {
 		this.isStreaming = false
 		this.driveRunEvent({ tag: "streamEnded" })
+
+		if (this.pendingAuxiliaryCosts.length > 0) {
+			void this.flushAuxiliaryCosts()
+				.then(() => this.emitFinalTokenUsageUpdate())
+				.catch((error) => {
+					console.error("[Task#markStreamEnded] flushAuxiliaryCosts failed:", error)
+				})
+		}
 	}
 
 	markAskStarted(ask: Exclude<Ask, { tag: "none" }>): void {
@@ -4336,7 +4362,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								cacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
 								cacheWrite12hTokens += chunk.cacheWrite12hTokens ?? 0
 								cacheReadTokens += chunk.cacheReadTokens ?? 0
-								totalCost = chunk.totalCost
+								// Keep a cost already reported by an earlier usage chunk. Providers
+								// omit totalCost when they cannot price the model, and overwriting
+								// with undefined would discard the computed fallback below.
+								if (typeof chunk.totalCost === "number") {
+									totalCost = chunk.totalCost
+								}
 								break
 							case "grounding":
 								// Handle grounding sources separately from regular content
@@ -4715,7 +4746,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 									bgCacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
 									bgCacheWrite12hTokens += chunk.cacheWrite12hTokens ?? 0
 									bgCacheReadTokens += chunk.cacheReadTokens ?? 0
-									bgTotalCost = chunk.totalCost
+									// Same rule as the main stream: adopt only a reported number so an
+									// unpriced chunk cannot clear a cost an earlier chunk supplied.
+									if (typeof chunk.totalCost === "number") {
+										bgTotalCost = chunk.totalCost
+									}
 								}
 							}
 						} finally {
@@ -6456,7 +6491,81 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public getTokenUsage(): TokenUsage {
-		return getApiMetrics(this.combineMessages(this.clineMessages.slice(1)))
+		const tokenUsage = getApiMetrics(this.combineMessages(this.clineMessages.slice(1)))
+
+		// A recorded auxiliary cost reaches `clineMessages` only when no request is
+		// streaming (see `flushAuxiliaryCosts`). Include the still-buffered ones so
+		// the reported total is correct while the flush is deferred. They never
+		// touch `contextTokens`: that value describes the task's own conversation.
+		for (const auxCost of this.pendingAuxiliaryCosts) {
+			tokenUsage.totalCost += auxCost.cost
+			tokenUsage.totalTokensIn += auxCost.tokensIn ?? 0
+			tokenUsage.totalTokensOut += auxCost.tokensOut ?? 0
+
+			if (typeof auxCost.cacheWrites === "number") {
+				tokenUsage.totalCacheWrites = (tokenUsage.totalCacheWrites ?? 0) + auxCost.cacheWrites
+			}
+
+			if (typeof auxCost.cacheReads === "number") {
+				tokenUsage.totalCacheReads = (tokenUsage.totalCacheReads ?? 0) + auxCost.cacheReads
+			}
+		}
+
+		return tokenUsage
+	}
+
+	/**
+	 * Record the cost of an auxiliary request made on behalf of this task.
+	 *
+	 * Auxiliary requests (task title generation, prompt enhancement) are not part
+	 * of the task conversation, but their cost belongs to the task total. The cost
+	 * is appended as a silent `api_req_aux_cost` message and persisted with the
+	 * task, the same way `condense_context` is.
+	 *
+	 * Appending is deferred while a request is streaming: a partial `say` updates
+	 * `clineMessages.at(-1)`, so a complete message inserted mid-stream would split
+	 * the assistant row. `getTokenUsage` includes buffered costs, and the buffer is
+	 * flushed when streaming ends.
+	 */
+	public recordAuxiliaryCost(auxCost: AuxiliaryRequestCost): void {
+		this.pendingAuxiliaryCosts.push(auxCost)
+		void this.flushAuxiliaryCosts().catch((error) => {
+			console.error("[Task#recordAuxiliaryCost] flushAuxiliaryCosts failed:", error)
+		})
+	}
+
+	private async flushAuxiliaryCosts(): Promise<void> {
+		if (this.isFlushingAuxiliaryCosts) {
+			return
+		}
+
+		this.isFlushingAuxiliaryCosts = true
+
+		try {
+			while (this.pendingAuxiliaryCosts.length > 0) {
+				// A request that starts streaming during an await below keeps the
+				// remaining costs buffered; `markStreamEnded` flushes them.
+				if (this.isStreaming || this.currentRequestAbortController) {
+					return
+				}
+
+				const auxCost = this.pendingAuxiliaryCosts[0]!
+
+				await this.addToClineMessages({
+					ts: Date.now(),
+					type: "say",
+					say: "api_req_aux_cost",
+					auxCost,
+					partial: false,
+				})
+
+				// Remove only after the append succeeds so a failed save retries
+				// instead of dropping the cost.
+				this.pendingAuxiliaryCosts.shift()
+			}
+		} finally {
+			this.isFlushingAuxiliaryCosts = false
+		}
 	}
 
 	public recordToolUsage(toolName: ToolName) {

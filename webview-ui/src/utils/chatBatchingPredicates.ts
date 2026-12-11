@@ -12,6 +12,8 @@ export const isIgnorableBetweenTargets = (msg: BatchableMessage, batchContext?: 
 	if (msg.type !== "say") return false
 	return (
 		msg.say === "api_req_started" ||
+		// Auxiliary request costs are never rendered, so they must not break a batch.
+		msg.say === "api_req_aux_cost" ||
 		(msg.say === "text" &&
 			(!msg.text?.trim() ||
 				(batchContext?.type === "say" &&

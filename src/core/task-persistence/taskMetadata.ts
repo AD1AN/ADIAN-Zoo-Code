@@ -79,7 +79,10 @@ export async function taskMetadata({
 				message.type === "say" &&
 				(message.say === "api_req_started" ||
 					message.say === "api_req_finished" ||
-					message.say === "condense_context"),
+					message.say === "condense_context" ||
+					// Auxiliary request costs (task title, prompt enhancement) belong to
+					// the task total and must survive a history rebuild.
+					message.say === "api_req_aux_cost"),
 		)
 		tokenUsage = getApiMetrics(combineApiRequests(metricMessages))
 

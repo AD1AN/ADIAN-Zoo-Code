@@ -133,9 +133,9 @@ export class UnboundHandler extends BaseProvider implements SingleCompletionHand
 		const outputTokens = unboundUsage?.completion_tokens || 0
 		const cacheWriteTokens = unboundUsage?.cache_creation_input_tokens || 0
 		const cacheReadTokens = unboundUsage?.cache_read_input_tokens || 0
-		const { totalCost } = modelInfo
+		const costResult = modelInfo
 			? calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)
-			: { totalCost: 0 }
+			: undefined
 
 		return {
 			type: "usage",
@@ -143,7 +143,10 @@ export class UnboundHandler extends BaseProvider implements SingleCompletionHand
 			outputTokens: outputTokens,
 			cacheWriteTokens: cacheWriteTokens,
 			cacheReadTokens: cacheReadTokens,
-			totalCost: totalCost,
+			// Emit a cost only when a model record supplied the pricing. Task.ts reads
+			// `totalCost ?? calculateApiCostOpenAI(...)`, so an explicit 0 from here
+			// would suppress the cost its own fallback computes.
+			...(costResult ? { totalCost: costResult.totalCost } : {}),
 		}
 	}
 

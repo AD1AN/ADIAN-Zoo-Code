@@ -204,6 +204,25 @@ describe("UnboundHandler", () => {
 		)
 	})
 
+	describe("usage cost reporting", () => {
+		// Task.ts reads `totalCost ?? calculateApiCostOpenAI(...)`, so an explicit 0 from
+		// the provider would suppress the cost Task.ts computes from the request model.
+		it("omits totalCost when no model record supplies pricing", () => {
+			const handler = new UnboundHandler({ unboundApiKey: "test-key", unboundModelId: "openai/gpt-4o" })
+			const chunk = handler["processUsageMetrics"]({ prompt_tokens: 10, completion_tokens: 5 }, undefined)
+
+			expect(chunk).not.toHaveProperty("totalCost")
+		})
+
+		it("reports the priced cost when a model record is present", () => {
+			const handler = new UnboundHandler({ unboundApiKey: "test-key", unboundModelId: "openai/gpt-4o" })
+			const modelInfo = { contextWindow: 128_000, supportsPromptCache: false, inputPrice: 2.5, outputPrice: 10 }
+			const chunk = handler["processUsageMetrics"]({ prompt_tokens: 10, completion_tokens: 5 }, modelInfo)
+
+			expect(chunk.totalCost).toBeCloseTo((10 * 2.5 + 5 * 10) / 1_000_000, 12)
+		})
+	})
+
 	describe("model catalog", () => {
 		it("reports its cache scope", () => {
 			const handler = new UnboundHandler({ unboundApiKey: "test-key", unboundModelId: "openai/gpt-4o" })

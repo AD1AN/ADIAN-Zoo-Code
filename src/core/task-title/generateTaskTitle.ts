@@ -3,7 +3,7 @@ import type { ProviderSettings } from "@roo-code/types"
 import { supportPrompt } from "../../shared/support-prompt"
 import { mergeAbortSignalAndTimeout, settleOnAbort } from "../../api/providers/utils/abort-signal"
 import { singleCompletionHandler } from "../../utils/single-completion-handler"
-import type { CompletePromptOptions } from "../../api"
+import type { CompletePromptOptions, CompletionUsage } from "../../api"
 
 export const TASK_TITLE_TIMEOUT_MS = 15_000
 export const TASK_TITLE_MAX_INPUT_CHARS = 1_000
@@ -116,6 +116,11 @@ export interface GenerateTaskTitleOptions {
 	signal?: AbortSignal
 	timeoutMs?: number
 	complete?: CompleteFn
+	/**
+	 * Forwarded to the provider so the title request reports its usage. Callers use it to
+	 * charge the request to the task the title was generated for.
+	 */
+	onUsage?: (usage: CompletionUsage) => void
 }
 
 /**
@@ -123,14 +128,14 @@ export interface GenerateTaskTitleOptions {
  * when the model output is unusable.
  */
 export async function generateTaskTitle(options: GenerateTaskTitleOptions): Promise<string | undefined> {
-	const { profile, prompt, customSupportPrompts, signal, timeoutMs = TASK_TITLE_TIMEOUT_MS } = options
+	const { profile, prompt, customSupportPrompts, signal, timeoutMs = TASK_TITLE_TIMEOUT_MS, onUsage } = options
 	const complete = options.complete ?? singleCompletionHandler
 
 	const request = supportPrompt.create("TASK_TITLE", { userInput: buildTitleInput(prompt) }, customSupportPrompts)
 	const merged = mergeAbortSignalAndTimeout(signal, timeoutMs)
 
 	const raw = await settleOnAbort(
-		complete(profile, request, { abortSignal: merged, timeoutMs }),
+		complete(profile, request, { abortSignal: merged, timeoutMs, ...(onUsage ? { onUsage } : {}) }),
 		merged,
 		"task title",
 	)

@@ -67,6 +67,35 @@ export function consolidateTokenUsage(messages: ClineMessage[]): TokenUsage {
 			}
 		} else if (message.type === "say" && message.say === "condense_context") {
 			result.totalCost += message.contextCondense?.cost ?? 0
+		} else if (message.type === "say" && message.say === "api_req_aux_cost") {
+			// Auxiliary requests (task title, prompt enhancement) are made for the task
+			// but are not part of its conversation, so they contribute cost and token
+			// counts only. They must never influence `contextTokens`: the reverse scan
+			// below deliberately matches only `api_req_started` and `condense_context`.
+			const auxCost = message.auxCost
+			if (!auxCost) {
+				return
+			}
+
+			if (typeof auxCost.cost === "number") {
+				result.totalCost += auxCost.cost
+			}
+
+			if (typeof auxCost.tokensIn === "number") {
+				result.totalTokensIn += auxCost.tokensIn
+			}
+
+			if (typeof auxCost.tokensOut === "number") {
+				result.totalTokensOut += auxCost.tokensOut
+			}
+
+			if (typeof auxCost.cacheWrites === "number") {
+				result.totalCacheWrites = (result.totalCacheWrites ?? 0) + auxCost.cacheWrites
+			}
+
+			if (typeof auxCost.cacheReads === "number") {
+				result.totalCacheReads = (result.totalCacheReads ?? 0) + auxCost.cacheReads
+			}
 		}
 	})
 

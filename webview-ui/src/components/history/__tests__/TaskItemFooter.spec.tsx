@@ -56,11 +56,17 @@ describe("TaskItemFooter", () => {
 		expect(screen.getByText(/ago/)).toBeInTheDocument()
 	})
 
-	it("renders cost information", () => {
+	it("renders cost information without rounding sub-cent amounts", () => {
 		render(<TaskItemFooter item={mockItem} variant="full" />)
 
-		// The component shows $0.00 for small amounts, not the exact value
-		expect(screen.getByText("$0.00")).toBeInTheDocument()
+		// Sub-cent costs keep their precision instead of rounding to $0.00
+		expect(screen.getByText("$0.002")).toBeInTheDocument()
+	})
+
+	it("keeps four decimals for a sub-cent cost", () => {
+		render(<TaskItemFooter item={{ ...mockItem, totalCost: 0.0185 }} variant="full" />)
+
+		expect(screen.getByText("$0.0185")).toBeInTheDocument()
 	})
 
 	it("shows action buttons", () => {

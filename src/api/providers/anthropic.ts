@@ -484,7 +484,7 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions) {
-		const { id: model, temperature } = this.getModel()
+		const { id: model, info, temperature } = this.getModel()
 
 		let message
 		try {
@@ -522,6 +522,25 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 				),
 			)
 			throw error
+		}
+
+		if (options?.onUsage) {
+			const usage = message.usage
+			const { totalCost } = calculateApiCostAnthropic(
+				info,
+				usage.input_tokens,
+				usage.output_tokens,
+				usage.cache_creation_input_tokens ?? 0,
+				usage.cache_read_input_tokens ?? 0,
+			)
+
+			options.onUsage({
+				inputTokens: usage.input_tokens,
+				outputTokens: usage.output_tokens,
+				cacheWriteTokens: usage.cache_creation_input_tokens ?? undefined,
+				cacheReadTokens: usage.cache_read_input_tokens ?? undefined,
+				...(typeof totalCost === "number" ? { totalCost } : {}),
+			})
 		}
 
 		const content = message.content.find(({ type }) => type === "text")

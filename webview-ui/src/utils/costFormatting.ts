@@ -1,3 +1,5 @@
+import { formatCostAmount } from "@roo/cost"
+
 /**
  * Format a cost breakdown string for display.
  * This mirrors the backend formatCostBreakdown function but uses the webview's i18n.
@@ -12,7 +14,7 @@ export function formatCostBreakdown(
 	childrenCost: number,
 	labels: { own: string; subtasks: string },
 ): string {
-	return `${labels.own}: $${ownCost.toFixed(2)} + ${labels.subtasks}: $${childrenCost.toFixed(2)}`
+	return `${labels.own}: $${formatCostAmount(ownCost)} + ${labels.subtasks}: $${formatCostAmount(childrenCost)}`
 }
 
 /**

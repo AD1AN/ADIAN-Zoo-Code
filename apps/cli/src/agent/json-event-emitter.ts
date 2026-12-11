@@ -82,6 +82,9 @@ const SKIP_SAY_TYPES = new Set([
 	"api_req_retry_delayed",
 	"api_req_rate_limit_wait",
 	"api_req_deleted",
+	// Auxiliary request costs (task title, prompt enhancement) are folded into the
+	// reported task totals and are not part of the observable conversation.
+	"api_req_aux_cost",
 	"checkpoint_saved",
 	"condense_context",
 	"condense_context_error",

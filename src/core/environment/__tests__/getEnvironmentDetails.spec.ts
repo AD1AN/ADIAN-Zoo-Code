@@ -168,6 +168,22 @@ describe("getEnvironmentDetails", () => {
 		expect(getApiMetrics).toHaveBeenCalledWith(mockCline.clineMessages)
 	})
 
+	it("shows the current cost without rounding sub-cent amounts", async () => {
+		;(getApiMetrics as Mock).mockReturnValue({ contextTokens: 50000, totalCost: 0.0185 })
+
+		const result = await getEnvironmentDetails(mockCline as Task)
+
+		expect(result).toContain("# Current Cost\n$0.0185")
+	})
+
+	it("reports the current cost as unavailable when the metrics carry none", async () => {
+		;(getApiMetrics as Mock).mockReturnValue({ contextTokens: 50000, totalCost: null })
+
+		const result = await getEnvironmentDetails(mockCline as Task)
+
+		expect(result).toContain("# Current Cost\n(Not available)")
+	})
+
 	it("should include file details when includeFileDetails is true", async () => {
 		const result = await getEnvironmentDetails(mockCline as Task, true)
 		expect(result).toContain("# Current Workspace Directory")

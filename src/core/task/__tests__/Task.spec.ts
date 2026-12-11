@@ -18,6 +18,7 @@ import {
 	RooCodeEventName,
 	TaskStatus,
 	TelemetryEventName,
+	type AuxiliaryRequestCost,
 	type ClineMessage,
 	type GlobalState,
 	type HistoryItem,
@@ -73,6 +74,7 @@ type TaskTestAccess = {
 	addToClineMessages: (message: import("@roo-code/types").ClineMessage) => Promise<void>
 	updateClineMessage: (message: import("@roo-code/types").ClineMessage) => Promise<void>
 	saveClineMessages: () => Promise<boolean>
+	pendingAuxiliaryCosts: AuxiliaryRequestCost[]
 	safeEnsureModelFetched: () => Promise<ModelInfo>
 	backoffAndAnnounce: (retryAttempt: number, error: unknown) => Promise<void>
 	requestPolicySnapshot?: RequestPolicySnapshot
@@ -194,6 +196,13 @@ vi.mock("vscode", () => {
 	const mockTabGroup = { tabs: [mockTab] }
 
 	return {
+		// RooIgnoreController builds a file watcher from a RelativePattern base.
+		RelativePattern: class {
+			constructor(
+				readonly base: unknown,
+				readonly pattern: string,
+			) {}
+		},
 		TabInputTextDiff: vi.fn(),
 		CodeActionKind: {
 			QuickFix: { value: "quickfix" },
@@ -612,6 +621,152 @@ describe("Cline", () => {
 			// The pre-fix lumped behaviour billed (3.75 / 1_000_000) * 100_000 = 0.375.
 			expect(call![1].cost).toBeCloseTo(0.6, 9)
 			expect(call![1].cost).not.toBeCloseTo(0.375, 9)
+		})
+	})
+
+	describe("reported usage cost", () => {
+		it("keeps a reported cost when a later usage chunk omits totalCost", async () => {
+			// OpenAI-compatible gateways report cost on one chunk and may then send a
+			// token-only chunk. Adopting that chunk's absent cost would replace the
+			// reported total with a locally computed one, so the earlier value must win.
+			const task = await createTaskWithManualRetries()
+
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+			vi.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(() =>
+					stream([
+						{ type: "usage", inputTokens: 10, outputTokens: 5, totalCost: 0.25 },
+						{ type: "usage", inputTokens: 20, outputTokens: 10 },
+						{ type: "text", text: "partial response" },
+					]),
+				)
+				.mockImplementation(() => {
+					throw new Error("stop after usage capture")
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+			await vi.waitFor(() => {
+				const apiReqMessage = task.clineMessages.find((message) => message.say === "api_req_started")
+				expect(JSON.parse(apiReqMessage?.text ?? "{}")).toMatchObject({ cost: expect.any(Number) })
+				expect(JSON.parse(apiReqMessage?.text ?? "{}").cost).toBeCloseTo(0.25, 12)
+			})
+		})
+
+		it("falls back to the computed cost when no chunk reports one", async () => {
+			// This is the shape base-openai-compatible/requesty/unbound now emit for an
+			// unpriced model: token counts with no totalCost. Task.ts must still bill it.
+			const task = await createTaskWithManualRetries()
+
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+			vi.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(() =>
+					stream([
+						{ type: "usage", inputTokens: 10, outputTokens: 5 },
+						{ type: "text", text: "partial response" },
+					]),
+				)
+				.mockImplementation(() => {
+					throw new Error("stop after usage capture")
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+			// claude-3-5-sonnet-20241022: input 3.0, output 15.0 per million tokens.
+			// (10 * 3.0 + 5 * 15.0) / 1_000_000 = 0.000105
+			await vi.waitFor(() => {
+				const apiReqMessage = task.clineMessages.find((message) => message.say === "api_req_started")
+				expect(JSON.parse(apiReqMessage?.text ?? "{}").cost).toBeCloseTo(0.000105, 12)
+			})
+		})
+	})
+
+	describe("auxiliary request cost buffering", () => {
+		const auxCost: AuxiliaryRequestCost = {
+			cost: 0.00416193,
+			kind: "task_title",
+			tokensIn: 83,
+			tokensOut: 169,
+		}
+
+		// The task text row is dropped by `getTokenUsage` (it slices the first
+		// message off), so the baseline request follows it.
+		async function createTaskWithBaselineRequest() {
+			const task = await createTaskWithManualRetries()
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			task.clineMessages.push({ ts: 1, type: "say", say: "text", text: "test task" })
+			task.clineMessages.push({
+				ts: 2,
+				type: "say",
+				say: "api_req_started",
+				text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cacheWrites: 0, cacheReads: 0, cost: 0.001 }),
+			})
+			return task
+		}
+
+		it("counts a buffered cost in getTokenUsage while streaming without appending a row", async () => {
+			// Appending a complete message mid-stream would split the streamed
+			// assistant row, because a partial `say` updates `clineMessages.at(-1)`.
+			// The buffered cost must still be visible in the reported total.
+			const task = await createTaskWithBaselineRequest()
+			const pending = getTaskTestAccess(task)
+
+			expect(task.getTokenUsage().contextTokens).toBe(150)
+
+			task.markStreamStarted()
+			task.recordAuxiliaryCost(auxCost)
+			await Promise.resolve()
+
+			const usage = task.getTokenUsage()
+			expect(usage.totalCost).toBeCloseTo(0.001 + auxCost.cost, 12)
+			expect(usage.totalTokensIn).toBe(100 + 83)
+			expect(usage.totalTokensOut).toBe(50 + 169)
+			// Auxiliary requests belong to the task total but never to its context.
+			expect(usage.contextTokens).toBe(150)
+
+			expect(task.clineMessages.some((message) => message.say === "api_req_aux_cost")).toBe(false)
+			expect(pending.pendingAuxiliaryCosts).toHaveLength(1)
+		})
+
+		it("appends one silent cost row when streaming ends and clears the buffer", async () => {
+			const task = await createTaskWithBaselineRequest()
+			const pending = getTaskTestAccess(task)
+
+			task.markStreamStarted()
+			task.recordAuxiliaryCost(auxCost)
+			task.markStreamEnded()
+
+			// The entry is released only after the append has been persisted, so the
+			// authoritative signal is the drained buffer rather than the row push.
+			await vi.waitFor(() => {
+				expect(pending.pendingAuxiliaryCosts).toHaveLength(0)
+			})
+
+			const rows = task.clineMessages.filter((message) => message.say === "api_req_aux_cost")
+			expect(rows).toHaveLength(1)
+			expect(rows[0]).toMatchObject({
+				type: "say",
+				say: "api_req_aux_cost",
+				auxCost,
+				partial: false,
+			})
+			expect(task.getTokenUsage().totalCost).toBeCloseTo(0.001 + auxCost.cost, 12)
+		})
+
+		it("flushes a cost recorded while idle without waiting for a stream", async () => {
+			const task = await createTaskWithBaselineRequest()
+			const pending = getTaskTestAccess(task)
+
+			task.recordAuxiliaryCost(auxCost)
+
+			await vi.waitFor(() => {
+				expect(pending.pendingAuxiliaryCosts).toHaveLength(0)
+			})
+
+			expect(task.clineMessages.filter((message) => message.say === "api_req_aux_cost")).toHaveLength(1)
+			// Counting both the appended row and a retained buffer entry would double
+			// bill, so the total has to stay at one auxiliary cost.
+			expect(task.getTokenUsage().totalCost).toBeCloseTo(0.001 + auxCost.cost, 12)
 		})
 	})
 

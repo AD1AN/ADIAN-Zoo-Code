@@ -98,6 +98,84 @@ describe("consolidateTokenUsage", () => {
 		})
 	})
 
+	describe("auxiliary request cost", () => {
+		const createAuxCostMessage = (ts: number, auxCost: ClineMessage["auxCost"]): ClineMessage => ({
+			ts,
+			type: "say",
+			say: "api_req_aux_cost",
+			partial: false,
+			auxCost,
+		})
+
+		it("should add auxiliary cost and tokens to the totals", () => {
+			const messages: ClineMessage[] = [
+				createApiReqMessage(1000, { tokensIn: 100, tokensOut: 50, cost: 0.01 }),
+				createAuxCostMessage(1001, {
+					cost: 0.00416193,
+					kind: "task_title",
+					tokensIn: 83,
+					tokensOut: 169,
+				}),
+			]
+
+			const result = consolidateTokenUsage(messages)
+
+			expect(result.totalCost).toBeCloseTo(0.01416193)
+			expect(result.totalTokensIn).toBe(183)
+			expect(result.totalTokensOut).toBe(219)
+		})
+
+		it("should add auxiliary cache tokens", () => {
+			const messages: ClineMessage[] = [
+				createAuxCostMessage(1000, {
+					cost: 0,
+					kind: "prompt_enhancement",
+					tokensIn: 10,
+					tokensOut: 5,
+					cacheWrites: 400,
+					cacheReads: 300,
+				}),
+			]
+
+			const result = consolidateTokenUsage(messages)
+
+			expect(result.totalCacheWrites).toBe(400)
+			expect(result.totalCacheReads).toBe(300)
+			expect(result.totalCost).toBeCloseTo(0)
+		})
+
+		it("should never let auxiliary cost affect contextTokens", () => {
+			const messages: ClineMessage[] = [
+				createApiReqMessage(1000, { tokensIn: 100, tokensOut: 50 }),
+				createAuxCostMessage(1001, { cost: 0.5, kind: "task_title", tokensIn: 900, tokensOut: 900 }),
+			]
+
+			const result = consolidateTokenUsage(messages)
+
+			// Context is still the last conversation request, not the larger auxiliary request.
+			expect(result.contextTokens).toBe(150)
+		})
+
+		it("should use auxiliary cost as the context baseline when it is the only message", () => {
+			const messages: ClineMessage[] = [
+				createAuxCostMessage(1000, { cost: 0.5, kind: "task_title", tokensIn: 900, tokensOut: 900 }),
+			]
+
+			const result = consolidateTokenUsage(messages)
+
+			expect(result.contextTokens).toBe(0)
+		})
+
+		it("should ignore an auxiliary message without cost data", () => {
+			const messages: ClineMessage[] = [createAuxCostMessage(1000, undefined)]
+
+			const result = consolidateTokenUsage(messages)
+
+			expect(result.totalCost).toBe(0)
+			expect(result.totalTokensIn).toBe(0)
+		})
+	})
+
 	describe("invalid data handling", () => {
 		it("should handle messages with invalid JSON", () => {
 			const messages: ClineMessage[] = [{ ts: 1000, type: "say", say: "api_req_started", text: "invalid json" }]

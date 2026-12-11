@@ -386,4 +386,33 @@ describe("JsonEventEmitter streaming deltas", () => {
 			done: true,
 		})
 	})
+
+	it("keeps auxiliary cost rows out of the event stream while still emitting ordinary say rows", () => {
+		const { stdout, lines } = createMockStdout()
+		const emitter = new JsonEventEmitter({ mode: "stream-json", stdout })
+
+		emitMessage(emitter, {
+			ts: 700,
+			type: "say",
+			say: "api_req_aux_cost",
+			partial: false,
+			text: JSON.stringify({ cost: 0.002, kind: "task_title", tokensIn: 83, tokensOut: 169 }),
+			auxCost: { cost: 0.002, kind: "task_title", tokensIn: 83, tokensOut: 169 },
+		} as ClineMessage)
+
+		emitMessage(emitter, {
+			ts: 701,
+			type: "say",
+			say: "text",
+			partial: false,
+			text: "visible assistant text",
+		} as ClineMessage)
+
+		const output = lines()
+		// The auxiliary cost row is folded into reported totals, so only the
+		// ordinary say row reaches the stream.
+		expect(output).toHaveLength(1)
+		expect(output[0]).toMatchObject({ id: 701, content: "visible assistant text" })
+		expect(output.some((event) => JSON.stringify(event).includes("api_req_aux_cost"))).toBe(false)
+	})
 })

@@ -568,6 +568,15 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					},
 				)
 				assertResponsesApiSuccess(response)
+
+				if (options?.onUsage) {
+					const usage = createUsageNormalizer()(response.usage)
+					if (usage) {
+						const { type: _type, ...metrics } = usage
+						options.onUsage(metrics)
+					}
+				}
+
 				return response.output
 					.flatMap((item) =>
 						item.type === "message"
@@ -600,6 +609,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				)
 			} catch (error) {
 				throw handleOpenAIError(error, this.providerName)
+			}
+
+			if (options?.onUsage && response.usage) {
+				const { type: _type, ...metrics } = this.processUsageMetrics(response.usage, modelInfo)
+				options.onUsage(metrics)
 			}
 
 			return response.choices?.[0]?.message.content || ""

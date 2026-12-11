@@ -299,6 +299,30 @@ describe("BaseOpenAiCompatibleProvider", () => {
 		})
 	})
 
+	describe("usage cost reporting", () => {
+		// Task.ts reads `totalCost ?? calculateApiCostOpenAI(...)`. A chunk that carries an
+		// explicit 0 therefore suppresses the cost Task.ts would compute itself, so the
+		// provider must omit the field when it has no pricing to report.
+		it("omits totalCost when no model record supplies pricing", () => {
+			const chunk = handler["processUsageMetrics"]({ prompt_tokens: 10, completion_tokens: 5 }, undefined)
+
+			expect(chunk).not.toHaveProperty("totalCost")
+		})
+
+		it("reports the priced cost when a model record is present", () => {
+			const chunk = handler["processUsageMetrics"]({ prompt_tokens: 10, completion_tokens: 5 }, TEST_MODEL_INFO)
+
+			// inputPrice 0.5 and outputPrice 1.5 per million tokens.
+			expect(chunk.totalCost).toBeCloseTo((10 * 0.5 + 5 * 1.5) / 1_000_000, 12)
+		})
+
+		it("keeps a priced zero total instead of dropping the field", () => {
+			const chunk = handler["processUsageMetrics"]({ prompt_tokens: 0, completion_tokens: 0 }, TEST_MODEL_INFO)
+
+			expect(chunk.totalCost).toBe(0)
+		})
+	})
+
 	describe("getModel", () => {
 		it("returns the provider default when no model id is configured", () => {
 			const model = handler.getModel()

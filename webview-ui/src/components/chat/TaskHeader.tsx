@@ -14,6 +14,7 @@ import prettyBytes from "pretty-bytes"
 import type { ClineMessage } from "@roo-code/types"
 
 import { getModelMaxOutputTokens } from "@roo/api"
+import { formatCostAmount } from "@roo/cost"
 
 import { formatLargeNumber } from "@src/utils/format"
 import { cn } from "@src/lib/utils"
@@ -292,7 +293,7 @@ const TaskHeader = ({
 												<div>
 													<div>
 														{t("chat:costs.totalWithSubtasks", {
-															cost: (aggregatedCost ?? totalCost).toFixed(2),
+															cost: formatCostAmount(aggregatedCost ?? totalCost),
 														})}
 													</div>
 													{costBreakdown && (
@@ -300,14 +301,14 @@ const TaskHeader = ({
 													)}
 												</div>
 											) : (
-												<div>{t("chat:costs.total", { cost: totalCost.toFixed(2) })}</div>
+												<div>{t("chat:costs.total", { cost: formatCostAmount(totalCost) })}</div>
 											)
 										}
 										side="top"
 										sideOffset={8}>
 										<>
 											<span>
-												${(aggregatedCost ?? totalCost).toFixed(2)}
+												${formatCostAmount(aggregatedCost ?? totalCost)}
 												{hasSubtasks && (
 													<span
 														className="text-xs ml-1"
@@ -443,7 +444,7 @@ const TaskHeader = ({
 															<div>
 																<div>
 																	{t("chat:costs.totalWithSubtasks", {
-																		cost: (aggregatedCost ?? totalCost).toFixed(2),
+																		cost: formatCostAmount(aggregatedCost ?? totalCost),
 																	})}
 																</div>
 																{costBreakdown && (
@@ -452,14 +453,14 @@ const TaskHeader = ({
 															</div>
 														) : (
 															<div>
-																{t("chat:costs.total", { cost: totalCost.toFixed(2) })}
+																{t("chat:costs.total", { cost: formatCostAmount(totalCost) })}
 															</div>
 														)
 													}
 													side="top"
 													sideOffset={8}>
 													<span>
-														${(aggregatedCost ?? totalCost).toFixed(2)}
+														${formatCostAmount(aggregatedCost ?? totalCost)}
 														{hasSubtasks && (
 															<span
 																className="text-xs ml-1"

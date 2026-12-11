@@ -209,9 +209,9 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		const cacheWriteTokens = usage?.prompt_tokens_details?.cache_write_tokens || 0
 		const cacheReadTokens = usage?.prompt_tokens_details?.cached_tokens || 0
 
-		const { totalCost } = modelInfo
+		const costResult = modelInfo
 			? calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)
-			: { totalCost: 0 }
+			: undefined
 
 		return {
 			type: "usage",
@@ -219,11 +219,14 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			outputTokens,
 			cacheWriteTokens: cacheWriteTokens || undefined,
 			cacheReadTokens: cacheReadTokens || undefined,
-			totalCost,
+			// Emit a cost only when a model record supplied the pricing. Task.ts reads
+			// `totalCost ?? calculateApiCostOpenAI(...)`, so an explicit 0 from here
+			// would suppress the cost its own fallback computes.
+			...(costResult ? { totalCost: costResult.totalCost } : {}),
 		}
 	}
 
-	async completePrompt(prompt: string, _options?: CompletePromptOptions): Promise<string> {
+	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		const { id: modelId, info: modelInfo } = this.getModel()
 
 		const params: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
@@ -247,10 +250,31 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 				)
 			}
 
+			this.reportCompletionUsage(response.usage, modelInfo, options)
+
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
 			throw handleOpenAIError(error, this.providerName)
 		}
+	}
+
+	/**
+		* Forward a non-streaming response's usage to the caller's `onUsage` hook.
+		*
+		* Reuses `processUsageMetrics` so the stream path and this path report the
+		* same numbers, and drops the `type` discriminator that the stream chunk needs.
+		*/
+	private reportCompletionUsage(
+		usage: OpenAI.CompletionUsage | undefined,
+		modelInfo: ModelInfo,
+		options?: CompletePromptOptions,
+	): void {
+		if (!options?.onUsage || !usage) {
+			return
+		}
+
+		const { type: _type, ...metrics } = this.processUsageMetrics(usage, modelInfo)
+		options.onUsage(metrics)
 	}
 
 	override getModel() {

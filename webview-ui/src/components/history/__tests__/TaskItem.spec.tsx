@@ -45,7 +45,8 @@ describe("TaskItem", () => {
 		)
 
 		expect(screen.getByText("Test task")).toBeInTheDocument()
-		expect(screen.getByText("$0.00")).toBeInTheDocument() // Component shows $0.00 for small amounts
+		// Sub-cent costs keep their precision instead of rounding to $0.00
+		expect(screen.getByText("$0.002")).toBeInTheDocument()
 	})
 
 	it("handles selection in selection mode", () => {

@@ -7,6 +7,7 @@ import delay from "delay"
 
 import { formatLanguage } from "../../shared/language"
 import { getApiMetrics } from "../../shared/getApiMetrics"
+import { formatCostAmount } from "../../shared/cost"
 import { listFiles } from "../../services/glob/list-files"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../integrations/terminal/Terminal"
@@ -196,7 +197,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	// Add context tokens information (if enabled).
 	if (includeCurrentCost) {
 		const { totalCost } = getApiMetrics(cline.clineMessages)
-		details += `\n\n# Current Cost\n${totalCost !== null ? `$${totalCost.toFixed(2)}` : "(Not available)"}`
+		details += `\n\n# Current Cost\n${totalCost !== null ? `$${formatCostAmount(totalCost)}` : "(Not available)"}`
 	}
 
 	const { id: modelId } = cline.api.getModel()

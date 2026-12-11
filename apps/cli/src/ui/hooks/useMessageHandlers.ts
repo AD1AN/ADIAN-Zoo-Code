@@ -65,6 +65,12 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 				return
 			}
 
+			// Auxiliary request costs are folded into the reported task totals and are
+			// not part of the visible conversation.
+			if (say === "api_req_aux_cost") {
+				return
+			}
+
 			if (say === "api_req_started") {
 				return
 			}

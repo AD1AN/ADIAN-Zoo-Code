@@ -1,5 +1,11 @@
-import { providerIdentifiers, type HistoryItem, type ProviderSettings } from "@roo-code/types"
+import {
+	providerIdentifiers,
+	type AuxiliaryRequestKind,
+	type HistoryItem,
+	type ProviderSettings,
+} from "@roo-code/types"
 
+import type { CompletionUsage } from "../../../api"
 import { generateTaskTitle, type GenerateTaskTitleOptions } from "../generateTaskTitle"
 import {
 	TASK_TITLE_MAX_CONCURRENT,
@@ -29,7 +35,7 @@ function createHarness(
 	options: {
 		settings?: Partial<TaskTitleSettings>
 		items?: HistoryItem[]
-		deps?: Partial<Pick<TaskTitleServiceDeps, "resolveProfile" | "isProfileAllowed">>
+		deps?: Partial<Pick<TaskTitleServiceDeps, "resolveProfile" | "isProfileAllowed" | "recordUsage" | "log">>
 		/** Keep a request pending after abort, like a provider that ignores the signal. */
 		ignoreAbort?: boolean
 	} = {},
@@ -178,6 +184,96 @@ describe("TaskTitleService", () => {
 			await flush()
 
 			expect(h.requests[0]!.options.customSupportPrompts).toEqual({ TASK_TITLE: "x ${userInput}" })
+		})
+	})
+
+	describe("usage reporting", () => {
+		const usage: CompletionUsage = {
+			inputTokens: 83,
+			outputTokens: 169,
+			reasoningTokens: 161,
+			totalCost: 0.00416193,
+		}
+
+		it("reports the usage of the title request with the task_title kind", async () => {
+			const recorded: Array<{ taskId: string; usage: CompletionUsage; kind: AuxiliaryRequestKind }> = []
+			const h = createHarness({
+				deps: {
+					recordUsage: (taskId, reportedUsage, kind) => {
+						recorded.push({ taskId, usage: reportedUsage, kind })
+					},
+				},
+			})
+			h.startTask("t1")
+
+			h.service.onTokenUsageUpdated("t1", USED)
+			await flush()
+			expect(h.requests).toHaveLength(1)
+			expect(h.requests[0]!.options.onUsage).toBeTypeOf("function")
+
+			h.requests[0]!.options.onUsage?.(usage)
+			await flush()
+
+			expect(recorded).toEqual([{ taskId: "t1", usage, kind: "task_title" }])
+
+			h.requests[0]!.resolve("Refactor auth module")
+			await flush()
+
+			expect(h.written).toEqual([{ taskId: "t1", title: "Refactor auth module" }])
+			expect(recorded).toHaveLength(1)
+		})
+
+		it("passes no usage callback when no recorder is configured", async () => {
+			const h = createHarness()
+			h.startTask("t1")
+
+			h.service.onTokenUsageUpdated("t1", USED)
+			await flush()
+
+			expect(h.requests[0]!.options).not.toHaveProperty("onUsage")
+		})
+
+		it("still records the title when reporting the usage fails", async () => {
+			const logs: string[] = []
+			const h = createHarness({
+				deps: {
+					recordUsage: () => Promise.reject(new Error("disk full")),
+					log: (message) => logs.push(message),
+				},
+			})
+			h.startTask("t1")
+
+			h.service.onTokenUsageUpdated("t1", USED)
+			await flush()
+
+			h.requests[0]!.options.onUsage?.(usage)
+			h.requests[0]!.resolve("Refactor auth module")
+			await flush()
+
+			expect(h.written).toEqual([{ taskId: "t1", title: "Refactor auth module" }])
+			expect(logs.join("\n")).toContain("recording title usage failed")
+		})
+
+		it("reports usage for the fallback title only when a request was sent", async () => {
+			const recorded: unknown[] = []
+			const h = createHarness({
+				settings: { apiConfigId: "limited" },
+				deps: {
+					recordUsage: (...args) => {
+						recorded.push(args)
+					},
+				},
+			})
+			// A rate-limited title profile sends no request, so no usage can be reported.
+			h.profiles.set("limited", { apiProvider: providerIdentifiers.openai, rateLimitSeconds: 30 })
+			h.startTask("t1")
+
+			h.service.onTokenUsageUpdated("t1", USED)
+			await flush()
+
+			expect(h.requests).toHaveLength(0)
+			expect(h.written).toEqual([{ taskId: "t1", title: FALLBACK }])
+			expect(recorded).toEqual([])
 		})
 	})
 

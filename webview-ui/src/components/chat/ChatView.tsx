@@ -1144,6 +1144,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "api_req_retried":
 				case "api_req_deleted":
 					return false
+				// Auxiliary request costs are accounted for in the task totals but are
+				// not conversation content, so they never render as a chat row.
+				case "api_req_aux_cost":
+					return false
 				case "api_req_retry_delayed":
 				case "api_req_rate_limit_wait":
 					const last1 = modifiedMessages.at(-1)

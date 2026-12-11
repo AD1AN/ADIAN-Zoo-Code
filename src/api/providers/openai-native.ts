@@ -1920,6 +1920,16 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 				timeout: getRequestTimeoutMs(options?.timeoutMs),
 			})
 
+			// Report usage before the early returns below so a completion that
+			// reports no text still contributes its cost to the owning task.
+			if (options?.onUsage) {
+				const usage = this.normalizeUsage(response?.usage, model)
+				if (usage) {
+					const { type: _type, ...metrics } = usage
+					options.onUsage(metrics)
+				}
+			}
+
 			// Extract text from the response
 			if (response?.output && Array.isArray(response.output)) {
 				for (const outputItem of response.output) {

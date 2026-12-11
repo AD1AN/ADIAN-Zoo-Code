@@ -390,9 +390,32 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				// The response resolved after the request was aborted: do not return the late result.
 				throw createAbortError(ZOO_GATEWAY_PROVIDER_NAME)
 			}
+
+			this.reportCompletionUsage(response.usage, options)
+
 			return response.choices[0]?.message.content || ""
 		} finally {
 			removeExternalAbortListener()
 		}
+	}
+
+	/**
+		* Forward a non-streaming response's usage to the caller's `onUsage` hook.
+		*
+		* Mirrors the stream path's usage chunk. The gateway reports `cost` for every
+		* request, so the cost is always available here.
+		*/
+	private reportCompletionUsage(usage: ZooGatewayUsage | undefined, options?: CompletePromptOptions): void {
+		if (!options?.onUsage || !usage) {
+			return
+		}
+
+		options.onUsage({
+			inputTokens: usage.prompt_tokens || 0,
+			outputTokens: usage.completion_tokens || 0,
+			cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
+			cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
+			totalCost: usage.cost ?? 0,
+		})
 	}
 }

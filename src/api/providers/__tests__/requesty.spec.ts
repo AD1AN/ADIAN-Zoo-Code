@@ -218,6 +218,35 @@ describe("RequestyHandler", () => {
 		})
 	})
 
+	describe("usage cost reporting", () => {
+		// Task.ts reads `totalCost ?? calculateApiCostOpenAI(...)`, so an explicit 0 from
+		// the provider would suppress the cost Task.ts computes from the request model.
+		it("omits totalCost when no model record supplies pricing", () => {
+			const handler = new RequestyHandler(mockOptions)
+			const chunk = handler["processUsageMetrics"](
+				{ prompt_tokens: 10, completion_tokens: 5, prompt_tokens_details: {} },
+				undefined,
+			)
+
+			expect(chunk).not.toHaveProperty("totalCost")
+		})
+
+		it("reports the priced cost when a model record is present", () => {
+			const handler = new RequestyHandler(mockOptions)
+			const modelInfo = {
+				contextWindow: 200_000,
+				supportsPromptCache: true,
+				inputPrice: 3,
+				outputPrice: 15,
+				cacheWritesPrice: 3.75,
+				cacheReadsPrice: 0.3,
+			}
+			const chunk = handler["processUsageMetrics"]({ prompt_tokens: 10, completion_tokens: 5 }, modelInfo)
+
+			expect(chunk.totalCost).toBeCloseTo((10 * 3 + 5 * 15) / 1_000_000, 12)
+		})
+	})
+
 	describe("createMessage", () => {
 		it("generates correct stream chunks", async () => {
 			const handler = new RequestyHandler(mockOptions)

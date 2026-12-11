@@ -130,7 +130,7 @@ import { getPanel, setPanel } from "../../activate/registerCommands"
 
 import { t } from "../../i18n"
 
-import { buildApiHandler } from "../../api"
+import { buildApiHandler, type CompletionUsage } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
 import { ContextProxy } from "../config/ContextProxy"
@@ -147,12 +147,19 @@ import { PendingActionSettlementError, Task } from "../task/Task"
 
 import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { WebviewFocusTracker } from "./WebviewFocusTracker"
-import type { ClineMessage, MentionSegment, TodoItem } from "@roo-code/types"
+import type {
+	AuxiliaryRequestCost,
+	AuxiliaryRequestKind,
+	ClineMessage,
+	MentionSegment,
+	TodoItem,
+} from "@roo-code/types"
 import {
 	type ApiMessage,
 	readApiMessages,
 	saveApiMessages,
 	saveTaskMessages,
+	taskMetadata,
 	TaskHistoryStore,
 	abandonDelegatedChild,
 	completeDelegatedChild,
@@ -162,7 +169,7 @@ import {
 	parentAwaitsChild,
 	parentStillAwaitsChild,
 } from "../task-persistence"
-import { readTaskMessages } from "../task-persistence/taskMessages"
+import { readTaskMessages, TaskMessagesReadError } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import { TaskTitleService } from "../task-title/TaskTitleService"
 import { getNonce } from "./getNonce"
@@ -247,6 +254,30 @@ function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, t
 	if (cleanupFunctions) {
 		cleanupFunctions.forEach((cleanup) => cleanup())
 		listeners.delete(task)
+	}
+}
+
+/**
+ * Convert provider usage into the payload stored on a task message.
+ *
+ * Returns `undefined` when the provider reported neither cost nor tokens. Recording
+ * an empty row would add noise to every task that uses a model without pricing,
+ * without changing any total.
+ */
+function toAuxiliaryRequestCost(usage: CompletionUsage, kind: AuxiliaryRequestKind): AuxiliaryRequestCost | undefined {
+	const cost = usage.totalCost ?? 0
+
+	if (cost === 0 && usage.inputTokens === 0 && usage.outputTokens === 0) {
+		return undefined
+	}
+
+	return {
+		cost,
+		kind,
+		...(usage.inputTokens > 0 ? { tokensIn: usage.inputTokens } : {}),
+		...(usage.outputTokens > 0 ? { tokensOut: usage.outputTokens } : {}),
+		...(typeof usage.cacheWriteTokens === "number" ? { cacheWrites: usage.cacheWriteTokens } : {}),
+		...(typeof usage.cacheReadTokens === "number" ? { cacheReads: usage.cacheReadTokens } : {}),
 	}
 }
 
@@ -478,6 +509,7 @@ export class ClineProvider
 		this.taskTitleService = new TaskTitleService({
 			getHistoryItem: (taskId) => this.taskHistoryStore.get(taskId),
 			setAutoTitle: (taskId, autoTitle) => this.setAutoTitle(taskId, autoTitle),
+			recordUsage: (taskId, usage, kind) => this.recordAuxiliaryRequestCost(taskId, usage, kind),
 			getSettings: async () => {
 				const { taskTitleGenerationEnabled, taskTitleApiConfigId, customSupportPrompts } = await this.getState({
 					includeTaskHistory: false,
@@ -2939,6 +2971,100 @@ export class ClineProvider
 
 		if (item && this.isViewLaunched) {
 			await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: item })
+		}
+	}
+
+	/**
+	 * Charge an auxiliary request (task title, prompt enhancement) to the task it was made for.
+	 *
+	 * A live task appends or buffers the cost itself so its own run state stays consistent.
+	 * A task that is not in the registry has no in-memory copy: the cost is appended to the
+	 * persisted messages and the history item is recomputed from them. The total is never
+	 * incremented by hand, because the next recompute would overwrite that.
+	 *
+	 * Never rejects. Cost accounting must not fail the request that earned it.
+	 */
+	public async recordAuxiliaryRequestCost(
+		taskId: string,
+		usage: CompletionUsage,
+		kind: AuxiliaryRequestKind,
+	): Promise<void> {
+		const auxCost = toAuxiliaryRequestCost(usage, kind)
+
+		if (!auxCost) {
+			return
+		}
+
+		const liveTask = this.taskRegistry.getById(taskId)
+
+		if (liveTask) {
+			liveTask.recordAuxiliaryCost(auxCost)
+			return
+		}
+
+		const existingItem = this.taskHistoryStore.get(taskId)
+
+		// Deleted between the request and its usage report: there is no task left to charge.
+		if (!existingItem) {
+			return
+		}
+
+		const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
+		let messages: ClineMessage[]
+
+		try {
+			messages = await readTaskMessages({ taskId, globalStoragePath })
+		} catch (error) {
+			if (!(error instanceof TaskMessagesReadError && error.kind === "not_found")) {
+				this.log(
+					`Failed to read messages while recording auxiliary cost for task ${taskId}: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
+			}
+			return
+		}
+
+		if (messages.length === 0) {
+			return
+		}
+
+		try {
+			const savedMessages = await saveTaskMessages({
+				messages: [
+					...messages,
+					{ ts: Date.now(), type: "say", say: "api_req_aux_cost", auxCost, partial: false },
+				],
+				taskId,
+				globalStoragePath,
+				// Merge so a concurrent writer's messages are not dropped.
+				merge: true,
+			})
+
+			const { historyItem } = await taskMetadata({
+				taskId,
+				rootTaskId: existingItem.rootTaskId,
+				parentTaskId: existingItem.parentTaskId,
+				taskNumber: existingItem.number,
+				messages: savedMessages,
+				globalStoragePath,
+				workspace: existingItem.workspace || this.cwd,
+				mode: existingItem.mode,
+				apiConfigName: existingItem.apiConfigName,
+			})
+
+			await this.updateTaskHistory({
+				...historyItem,
+				// The cost is not a task event: keep the original ordering timestamp and status.
+				ts: existingItem.ts,
+				status: existingItem.status,
+			})
+		} catch (error) {
+			this.log(
+				`Failed to record auxiliary cost for task ${taskId}: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
 		}
 	}
 

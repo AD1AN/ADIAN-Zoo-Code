@@ -1061,6 +1061,10 @@ export const ChatRowContent = ({
 	switch (message.type) {
 		case "say":
 			switch (message.say) {
+				case "api_req_aux_cost":
+					// Auxiliary request costs (task title, prompt enhancement) are folded
+					// into the task totals and are never rendered as a chat row.
+					return null
 				case "diff_error":
 					return (
 						<ErrorRow

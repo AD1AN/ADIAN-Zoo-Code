@@ -178,3 +178,23 @@ export function calculateApiCostOpenAI(
 
 export const parseApiPrice = (price: string | number | null | undefined) =>
 	price ? parseFloat(String(price)) * 1_000_000 : undefined
+
+/**
+ * Format a USD cost amount for display, without the currency symbol.
+ *
+ * Two decimals keep the amount readable as currency. Up to four keep sub-cent
+ * costs exact, so $0.0185 is shown as 0.0185 and not rounded to 0.02.
+ */
+export function formatCostAmount(cost: number): string {
+	if (!Number.isFinite(cost)) {
+		return "0.00"
+	}
+
+	return new Intl.NumberFormat("en-US", {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 4,
+		// No grouping: the previous `toFixed(2)` output had none, and a cost
+		// stays short enough that digit grouping does not aid reading it.
+		useGrouping: false,
+	}).format(cost)
+}

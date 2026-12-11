@@ -54,6 +54,29 @@ import {
 import { NativeOllamaHandler } from "./providers/native-ollama"
 
 /**
+ * Usage for a single non-streaming completion.
+ *
+ * Mirrors `ApiStreamUsageChunk` without the `type` discriminator so callers can
+ * account for requests that never produce a stream, such as task-title
+ * generation and prompt enhancement.
+ */
+export interface CompletionUsage {
+	inputTokens: number
+	outputTokens: number
+	cacheWriteTokens?: number
+	cacheReadTokens?: number
+	reasoningTokens?: number
+	/**
+	 * Total cost in USD. Omitted when the provider has no pricing for the model.
+	 *
+	 * Reporters must omit this field rather than send `0` for unknown pricing:
+	 * other readers use `totalCost ?? calculateApiCost*(...)` and an explicit `0`
+	 * would suppress their fallback.
+	 */
+	totalCost?: number
+}
+
+/**
  * Options for completePrompt — unified with ApiHandlerCreateMessageMetadata.
  * Uses abortSignal (not signal) to match the metadata pattern used in stream path.
  */
@@ -68,6 +91,14 @@ export interface CompletePromptOptions extends Pick<ApiHandlerCreateMessageMetad
 	 * scoped to a task; providers then fall back to a per-handler key.
 	 */
 	taskId?: string
+	/**
+	 * Best-effort usage report for the completion.
+	 *
+	 * Providers call this at most once, after a successful response, when the
+	 * provider returned a usage payload. Providers that report no usage never call
+	 * it, so callers must treat a missing call as "usage unknown" instead of "zero".
+	 */
+	onUsage?: (usage: CompletionUsage) => void
 }
 
 export interface SingleCompletionHandler {

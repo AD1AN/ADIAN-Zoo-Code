@@ -738,6 +738,29 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 
 			const result = await this.client.models.generateContent(request)
 
+			if (options?.onUsage && result.usageMetadata) {
+				const usage = result.usageMetadata
+				const inputTokens = usage.promptTokenCount ?? 0
+				const outputTokens = usage.candidatesTokenCount ?? 0
+				const cacheReadTokens = usage.cachedContentTokenCount
+				const reasoningTokens = usage.thoughtsTokenCount
+				const totalCost = this.calculateCost({
+					info,
+					inputTokens,
+					outputTokens,
+					cacheReadTokens,
+					reasoningTokens,
+				})
+
+				options.onUsage({
+					inputTokens,
+					outputTokens,
+					cacheReadTokens,
+					...(typeof reasoningTokens === "number" ? { reasoningTokens } : {}),
+					...(typeof totalCost === "number" ? { totalCost } : {}),
+				})
+			}
+
 			let text = result.text ?? ""
 
 			const candidate = result.candidates?.[0]

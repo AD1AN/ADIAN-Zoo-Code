@@ -167,9 +167,9 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 		const outputTokens = requestyUsage?.completion_tokens || 0
 		const cacheWriteTokens = requestyUsage?.prompt_tokens_details?.caching_tokens || 0
 		const cacheReadTokens = requestyUsage?.prompt_tokens_details?.cached_tokens || 0
-		const { totalCost } = modelInfo
+		const costResult = modelInfo
 			? calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)
-			: { totalCost: 0 }
+			: undefined
 
 		return {
 			type: "usage",
@@ -177,7 +177,10 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 			outputTokens: outputTokens,
 			cacheWriteTokens: cacheWriteTokens,
 			cacheReadTokens: cacheReadTokens,
-			totalCost: totalCost,
+			// Emit a cost only when a model record supplied the pricing. Task.ts reads
+			// `totalCost ?? calculateApiCostOpenAI(...)`, so an explicit 0 from here
+			// would suppress the cost its own fallback computes.
+			...(costResult ? { totalCost: costResult.totalCost } : {}),
 		}
 	}
 
@@ -338,6 +341,12 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 				// The response resolved after the request was aborted: do not return the late result.
 				throw createAbortError(this.providerName)
 			}
+
+			if (options?.onUsage && response.usage) {
+				const { type: _type, ...metrics } = this.processUsageMetrics(response.usage, modelData.info)
+				options.onUsage(metrics)
+			}
+
 			return response.choices[0]?.message.content || ""
 		} finally {
 			// Detach on every exit path - completion, failure, abort, or a late result. The listener

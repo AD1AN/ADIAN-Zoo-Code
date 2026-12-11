@@ -2605,6 +2605,12 @@ export const webviewMessageHandler = async (
 						currentClineMessages: currentCline?.clineMessages,
 						providerSettingsManager: provider.providerSettingsManager,
 						taskId: currentCline?.taskId,
+						// The enhancement is billed to the task it was requested for, even
+						// though its request is not part of the task conversation.
+						onUsage: currentCline
+							? (usage) =>
+									provider.recordAuxiliaryRequestCost(currentCline.taskId, usage, "prompt_enhancement")
+							: undefined,
 					})
 
 					if (result.success && result.enhancedText) {

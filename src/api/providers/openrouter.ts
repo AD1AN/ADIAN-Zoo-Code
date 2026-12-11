@@ -615,7 +615,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		return { id, info, topP: isDeepSeekR1 ? 0.95 : undefined, ...params }
 	}
 
-	async completePrompt(prompt: string, _options?: CompletePromptOptions) {
+	async completePrompt(prompt: string, options?: CompletePromptOptions) {
 		const { id: modelId, maxTokens, temperature, reasoning } = await this.fetchModel()
 
 		const completionParams: OpenRouterChatCompletionParams = {
@@ -690,6 +690,25 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		}
 
 		const completion = response as OpenAI.Chat.ChatCompletion
+		const usage = completion.usage as CompletionUsage | undefined
+
+		if (options?.onUsage && usage) {
+			options.onUsage({
+				inputTokens: usage.prompt_tokens || 0,
+				outputTokens: usage.completion_tokens || 0,
+				cacheReadTokens: usage.prompt_tokens_details?.cached_tokens,
+				reasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
+				// BYOK inference is billed separately. Other routes include it in cost.
+				// OpenRouter always reports `cost`, so a report is always available here.
+				...(typeof usage.cost === "number"
+					? {
+							totalCost:
+								usage.cost + (usage.is_byok === true ? (usage.cost_details?.upstream_inference_cost ?? 0) : 0),
+						}
+					: {}),
+			})
+		}
+
 		return completion.choices[0]?.message?.content || ""
 	}
 

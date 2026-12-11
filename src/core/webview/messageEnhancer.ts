@@ -2,6 +2,7 @@ import { ProviderSettings, ClineMessage, TelemetryEventName } from "@roo-code/ty
 import { TelemetryService } from "@roo-code/telemetry"
 import { supportPrompt } from "../../shared/support-prompt"
 import { singleCompletionHandler } from "../../utils/single-completion-handler"
+import type { CompletionUsage } from "../../api"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
 
 export interface MessageEnhancerOptions {
@@ -19,6 +20,11 @@ export interface MessageEnhancerOptions {
 	 * starting a new one per handler instance.
 	 */
 	taskId?: string
+	/**
+	 * Best-effort usage report for the enhancement request. Callers use it to charge the
+	 * request to the task it was made for.
+	 */
+	onUsage?: (usage: CompletionUsage) => void
 }
 
 export interface MessageEnhancerResult {
@@ -48,6 +54,7 @@ export class MessageEnhancer {
 				currentClineMessages,
 				providerSettingsManager,
 				taskId,
+				onUsage,
 			} = options
 
 			// Determine which API configuration to use
@@ -83,11 +90,12 @@ export class MessageEnhancer {
 			)
 
 			// Call the single completion handler to get the enhanced prompt
-			const enhancedText = await singleCompletionHandler(
-				configToUse,
-				enhancementPrompt,
-				taskId ? { taskId } : undefined,
-			)
+			const completeOptions =
+				taskId || onUsage
+					? { ...(taskId ? { taskId } : {}), ...(onUsage ? { onUsage } : {}) }
+					: undefined
+
+			const enhancedText = await singleCompletionHandler(configToUse, enhancementPrompt, completeOptions)
 
 			return {
 				success: true,

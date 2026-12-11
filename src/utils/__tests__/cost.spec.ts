@@ -2,7 +2,7 @@
 
 import { OpenAiServiceTier, type ModelInfo } from "@roo-code/types"
 
-import { calculateApiCostAnthropic, calculateApiCostOpenAI } from "../../shared/cost"
+import { calculateApiCostAnthropic, calculateApiCostOpenAI, formatCostAmount } from "../../shared/cost"
 
 describe("Cost Utility", () => {
 	describe("calculateApiCostAnthropic", () => {
@@ -588,6 +588,28 @@ describe("Cost Utility", () => {
 			// Total: 0.6 + 0.75 = 1.35
 			expect(result.totalCost).toBeCloseTo(1.35, 9)
 			expect(result.totalCost).not.toBeCloseTo(0.6, 9)
+		})
+	})
+
+	describe("formatCostAmount", () => {
+		it.each([
+			["a whole dollar amount", 1, "1.00"],
+			["a two-decimal amount", 0.05, "0.05"],
+			["a three-decimal amount", 0.002, "0.002"],
+			["a four-decimal amount", 0.0185, "0.0185"],
+			["zero", 0, "0.00"],
+			["a four-digit amount", 1234.5, "1234.50"],
+			["a negative amount", -0.0185, "-0.0185"],
+		])("keeps %s readable without rounding it away", (_label, cost, expected) => {
+			expect(formatCostAmount(cost)).toBe(expected)
+		})
+
+		it("never rounds a sub-cent amount down to two decimals", () => {
+			expect(formatCostAmount(0.0185)).not.toBe("0.02")
+		})
+
+		it.each([NaN, Infinity, -Infinity])("falls back to 0.00 for %s", (cost) => {
+			expect(formatCostAmount(cost)).toBe("0.00")
 		})
 	})
 })

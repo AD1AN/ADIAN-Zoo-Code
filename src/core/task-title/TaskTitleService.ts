@@ -1,5 +1,6 @@
-import type { HistoryItem, ProviderSettings, TokenUsage } from "@roo-code/types"
+import type { AuxiliaryRequestKind, HistoryItem, ProviderSettings, TokenUsage } from "@roo-code/types"
 
+import type { CompletionUsage } from "../../api"
 import { fallbackTitle, generateTaskTitle, type GenerateTaskTitleOptions } from "./generateTaskTitle"
 
 export const TASK_TITLE_MAX_CONCURRENT = 2
@@ -26,6 +27,13 @@ export interface TaskTitleServiceDeps {
 	resolveProfile(apiConfigId: string): Promise<ProviderSettings | undefined>
 	/** Whether the current organization policy allows sending the prompt to this profile. */
 	isProfileAllowed(profile: ProviderSettings): Promise<boolean>
+	/**
+	 * Charge the usage of a title request to the task it was generated for.
+	 *
+	 * The request is not part of the task's own stream, so the caller persists the
+	 * cost separately from the task totals it recomputes from messages.
+	 */
+	recordUsage?(taskId: string, usage: CompletionUsage, kind: AuxiliaryRequestKind): Promise<void> | void
 	generate?(options: GenerateTaskTitleOptions): Promise<string | undefined>
 	log?(message: string): void
 }
@@ -178,6 +186,8 @@ export class TaskTitleService {
 		}
 		const { prompt, settings } = prepared
 		const taskProfile = job.task.apiConfiguration
+		// Read once so the options object stays stable for the whole request.
+		const recordUsage = this.deps.recordUsage
 
 		let title: string | undefined
 		// A failed profile lookup or policy check falls through to the fallback title, like a failed request.
@@ -193,6 +203,7 @@ export class TaskTitleService {
 					prompt,
 					customSupportPrompts: settings.customSupportPrompts,
 					signal: job.controller.signal,
+					...(recordUsage ? { onUsage: (usage) => this.reportUsage(job.taskId, usage, recordUsage) } : {}),
 				})
 			}
 		} catch (error) {
@@ -211,6 +222,24 @@ export class TaskTitleService {
 			return
 		}
 		await this.deps.setAutoTitle(taskId, title)
+	}
+
+	/**
+	 * Charge the usage to the task. Failures are logged only: cost accounting must never
+	 * turn a successful title into a failed one.
+	 */
+	private reportUsage(
+		taskId: string,
+		usage: CompletionUsage,
+		recordUsage: NonNullable<TaskTitleServiceDeps["recordUsage"]>,
+	): void {
+		void (async () => {
+			try {
+				await recordUsage(taskId, usage, "task_title")
+			} catch (error) {
+				this.log(`[TaskTitleService] ${taskId}: recording title usage failed: ${errorMessage(error)}`)
+			}
+		})()
 	}
 
 	private log(message: string): void {

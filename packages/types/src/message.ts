@@ -123,6 +123,7 @@ export function isNonBlockingAsk(ask: ClineAsk): ask is NonBlockingAsk {
  * - `api_req_retry_delayed`: Indicates an API request retry has been delayed
  * - `api_req_rate_limit_wait`: Indicates a configured rate-limit wait (not an error)
  * - `api_req_deleted`: Indicates an API request has been deleted/cancelled
+ * - `api_req_aux_cost`: Records the cost of an auxiliary request made on behalf of a task (title generation, prompt enhancement). Never rendered as a chat row.
  * - `text`: General text message or assistant response
  * - `reasoning`: Assistant's reasoning or thought process (often hidden from user)
  * - `completion_result`: Final result of task completion
@@ -150,6 +151,7 @@ export const clineSays = [
 	"api_req_retry_delayed",
 	"api_req_rate_limit_wait",
 	"api_req_deleted",
+	"api_req_aux_cost",
 	"text",
 	"task",
 	"image",
@@ -239,6 +241,49 @@ export const contextTruncationSchema = z.object({
 export type ContextTruncation = z.infer<typeof contextTruncationSchema>
 
 /**
+ * AuxiliaryRequestKind
+ *
+ * The purpose of a request that is made on behalf of a task but is not part of
+ * the task's own conversation stream.
+ */
+export const auxiliaryRequestKinds = ["task_title", "prompt_enhancement"] as const
+
+export const auxiliaryRequestKindSchema = z.enum(auxiliaryRequestKinds)
+
+export type AuxiliaryRequestKind = z.infer<typeof auxiliaryRequestKindSchema>
+
+/**
+ * AuxiliaryRequestCost
+ *
+ * Usage captured for a single auxiliary request made for a task. Attached to
+ * silent messages with `say: "api_req_aux_cost"` so the cost is persisted with
+ * the task and survives restarts. `cost` is the authoritative contribution to
+ * the task total; the token fields are reported for display only and never feed
+ * `contextTokens`.
+ *
+ * @property cost - Cost in USD contributed to the task total
+ * @property kind - Which auxiliary request produced the cost
+ * @property tokensIn - Input tokens reported by the provider, when known
+ * @property tokensOut - Output tokens reported by the provider, when known
+ * @property cacheWrites - Cache write tokens, when known
+ * @property cacheReads - Cache read tokens, when known
+ * @property modelId - Model that served the request, when known
+ * @property apiConfigName - API configuration profile that served the request, when known
+ */
+export const auxiliaryRequestCostSchema = z.object({
+	cost: z.number(),
+	kind: auxiliaryRequestKindSchema,
+	tokensIn: z.number().optional(),
+	tokensOut: z.number().optional(),
+	cacheWrites: z.number().optional(),
+	cacheReads: z.number().optional(),
+	modelId: z.string().optional(),
+	apiConfigName: z.string().optional(),
+})
+
+export type AuxiliaryRequestCost = z.infer<typeof auxiliaryRequestCostSchema>
+
+/**
  * ClineMessage
  *
  * The main message type used for communication between the extension and webview.
@@ -273,6 +318,11 @@ export const clineMessageSchema = z.object({
 	 * Present when `say: "sliding_window_truncation"`.
 	 */
 	contextTruncation: contextTruncationSchema.optional(),
+	/**
+	 * Cost data for an auxiliary request made on behalf of this task.
+	 * Present when `say: "api_req_aux_cost"`.
+	 */
+	auxCost: auxiliaryRequestCostSchema.optional(),
 	// Older delegation messages lack this stamp and require positional link resolution.
 	childTaskId: z.string().optional(),
 	isProtected: z.boolean().optional(),

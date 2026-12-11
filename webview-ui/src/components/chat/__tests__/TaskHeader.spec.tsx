@@ -115,6 +115,11 @@ describe("TaskHeader", () => {
 		expect(screen.getByText("$0.05")).toBeInTheDocument()
 	})
 
+	it("should keep four decimals for a sub-cent cost", () => {
+		renderTaskHeader({ totalCost: 0.0185 })
+		expect(screen.getByText("$0.0185")).toBeInTheDocument()
+	})
+
 	it("should not display cost when totalCost is 0", () => {
 		renderTaskHeader({ totalCost: 0 })
 		expect(screen.queryByText("$0.0000")).not.toBeInTheDocument()

@@ -1,5 +1,6 @@
 import React, { useContext } from "react"
 import type { HistoryItem } from "@roo-code/types"
+import { formatCostAmount } from "@roo/cost"
 import { formatDateTime, formatTimeAgo } from "@/utils/format"
 import { ExtensionStateContext } from "@/context/ExtensionStateContext"
 import { CopyButton } from "./CopyButton"
@@ -70,7 +71,7 @@ const TaskItemFooter: React.FC<TaskItemFooterProps> = ({
 					<>
 						<span>·</span>
 						<span className="flex items-center" data-testid="cost-footer-compact">
-							{"$" + item.totalCost.toFixed(2)}
+							{"$" + formatCostAmount(item.totalCost)}
 						</span>
 					</>
 				)}

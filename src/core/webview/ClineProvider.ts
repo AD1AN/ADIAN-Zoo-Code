@@ -59,6 +59,8 @@ import {
 	RooCodeEventName,
 	requestyDefaultModelId,
 	openRouterDefaultModelId,
+	resolveMcpDynamicLoadSettings,
+	type McpDynamicLoadSettings,
 	DEFAULT_WRITE_DELAY_MS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
@@ -461,7 +463,7 @@ export class ClineProvider
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
-	public readonly latestAnnouncementId = "dec-2026-v3.100.0-long-chats-models-fixes" // v3.100.0 stable long chats, model/provider controls, and fixes
+	public readonly latestAnnouncementId = "dec-2026-v3.102.0-models-terminal-mcp-gating" // v3.102.0 new models, inline terminal shell, and MCP task-tool gating
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
 
@@ -2398,7 +2400,7 @@ export class ClineProvider
 					if (storedProvider === providerIdentifiers.bedrock) {
 						if (merged.apiModelId === BEDROCK_CUSTOM_ARN_MODEL_ID) {
 							// The allow-list only sees apiModelId, so a patch must not select an ARN it cannot supply.
-							if (!merged.awsCustomArn) {
+							if (typeof merged.awsCustomArn !== "string" || !merged.awsCustomArn.trim()) {
 								throw new Error(
 									`Model "${BEDROCK_CUSTOM_ARN_MODEL_ID}" requires an existing custom ARN`,
 								)
@@ -3355,6 +3357,10 @@ export class ClineProvider
 			terminalProfile,
 			execaShellPath,
 			mcpEnabled,
+			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
+			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
+			"mcp.dynamicLoad.searchTurns": mcpDynamicLoadSearchTurns,
+			"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchK,
 			currentApiConfigName,
 			listApiConfigMeta,
 			pinnedApiConfigs,
@@ -3542,6 +3548,10 @@ export class ClineProvider
 			terminalProfile,
 			execaShellPath,
 			mcpEnabled: mcpEnabled ?? true,
+			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
+			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
+			"mcp.dynamicLoad.searchTurns": mcpDynamicLoadSearchTurns,
+			"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchK,
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
 			pinnedApiConfigs: pinnedApiConfigs ?? {},
@@ -3652,6 +3662,8 @@ export class ClineProvider
 			platform: process.platform,
 			arch: process.arch,
 			debug: vscode.workspace.getConfiguration(Package.name).get<boolean>("debug", false),
+			// Keep this last. A build can finish during an earlier await (McpToolStatus.tla).
+			mcpToolStatus: currentTask?.mcpToolStatus?.value ?? null,
 		}
 	}
 
@@ -3665,7 +3677,8 @@ export class ClineProvider
 		Omit<
 			ExtensionState,
 			"clineMessages" | "renderContext" | "hasOpenedModeSelector" | "version" | "shouldShowAnnouncement"
-		>
+		> &
+			McpDynamicLoadSettings
 	> {
 		const stateValues = this.contextProxy.getValues()
 		const customModes = await this.customModesManager.getCustomModes()
@@ -3848,6 +3861,7 @@ export class ClineProvider
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,
+			...resolveMcpDynamicLoadSettings(stateValues),
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
 			currentApiConfigName: stateValues.currentApiConfigName ?? "default",
 			listApiConfigMeta: stateValues.listApiConfigMeta ?? [],
